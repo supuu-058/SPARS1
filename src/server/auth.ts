@@ -6,10 +6,17 @@ import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
+const GEMINI_KEY_FOR_SECRET =
+  (typeof import.meta !== 'undefined' && import.meta.env
+    ? import.meta.env.VITE_GEMINI_API_KEY
+    : undefined) ||
+  process.env.GEMINI_API_KEY ||
+  'meridian-local-secret';
+
 const FALLBACK_SECRET = crypto
   .createHash('sha256')
   .update(
-    `${firebaseConfig.projectId}:${firebaseConfig.appId}:${process.env.GEMINI_API_KEY || 'meridian-local-secret'}`
+    `${firebaseConfig.projectId}:${firebaseConfig.appId}:${GEMINI_KEY_FOR_SECRET}`
   )
   .digest('hex');
 

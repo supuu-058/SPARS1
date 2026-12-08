@@ -143,6 +143,12 @@ export interface ScoreBreakdown {
   formulaSummary: string;
 }
 
+export interface ExperienceComparison {
+  requiredYears: number;
+  actualYears: number;
+  assessment: string;
+}
+
 export interface ResumeAnalysis {
   id: number;
   applicationId: number;
@@ -153,11 +159,7 @@ export interface ResumeAnalysis {
   matchedSkills: string[];
   missingSkills: string[];
   additionalSkills: string[];
-  experienceComparison: {
-    requiredYears: number;
-    actualYears: number;
-    assessment: string;
-  };
+  experienceComparison: ExperienceComparison;
   suitabilityExplanation: string;
   strengths: string[];
   weaknesses: string[];
