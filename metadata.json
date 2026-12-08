@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix Remix Meridian Talent",
+  "description": "AI-powered recruitment and resume screening platform connecting hiring companies and job seekers with transparent, qualification-based match analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
