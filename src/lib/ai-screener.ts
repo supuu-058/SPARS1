@@ -24,13 +24,18 @@ export function getGeminiClient(): GoogleGenAI {
       'Gemini API key is not configured. Please set VITE_GEMINI_API_KEY (or GEMINI_API_KEY on the server) in your environment variables.'
     );
   }
+  const isServer = typeof window === 'undefined';
   return new GoogleGenAI({
     apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
+    ...(isServer
+      ? {
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        }
+      : {}),
   });
 }
 
@@ -142,7 +147,7 @@ async function generateContentWithRetryAndFallback(
 
       const abortSignal =
         typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-          ? AbortSignal.timeout(14000)
+          ? AbortSignal.timeout(45000)
           : undefined;
 
       const response = await ai.models.generateContent({

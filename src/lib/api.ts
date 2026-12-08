@@ -66,6 +66,12 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  // Handle all resume upload, parsing, listing, preview, update, and delete flows
+  // directly in the browser (FileReader + Gemini API + Firestore / localStorage).
+  if (path === '/api/resumes' || path.startsWith('/api/resumes/')) {
+    return handleStaticFallbackRequest<T>(path, options);
+  }
+
   const runRequest = async (forceRefresh: boolean) => {
     const headers = new Headers(options.headers || {});
     const token = await resolveBearerToken(forceRefresh);
@@ -107,12 +113,14 @@ export async function apiFetch<T>(
 
   const contentType = res.headers.get('content-type') || '';
 
-  // On static hosts (e.g. Firebase Hosting), /api/* returns 404 or SPA HTML fallback
+  // On static hosts (e.g. Vercel / Firebase Hosting), /api/* returns 404, 405, or SPA HTML fallback
   if (
     path.startsWith('/api/') &&
     (res.status === 404 ||
+      res.status === 405 ||
+      res.status === 501 ||
       (!contentType.includes('application/json') &&
-        contentType.includes('text/html')))
+        (contentType.includes('text/html') || !res.ok)))
   ) {
     return handleStaticFallbackRequest<T>(path, options);
   }
@@ -133,32 +141,7 @@ export async function apiFetch<T>(
 }
 
 export async function downloadResumeFile(resumeId: number, fileName: string) {
-  const fetchDownload = async (forceRefresh: boolean) => {
-    const headers = new Headers();
-    const token = await resolveBearerToken(forceRefresh);
-    if (token) {
-      headers.set('Authorization', `Bearer ${token}`);
-    }
-    return fetch(`/api/resumes/${resumeId}/download`, { headers });
-  };
-
-  let blob: Blob | null = null;
-  try {
-    let res = await fetchDownload(false);
-    if (res.status === 401 && auth.currentUser && (!inMemoryToken || !inMemoryToken.startsWith('mt_'))) {
-      res = await fetchDownload(true);
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (res.ok && !ct.includes('text/html')) {
-      blob = await res.blob();
-    }
-  } catch {
-    // Fall back to local resume blob
-  }
-
-  if (!blob) {
-    blob = getLocalResumeDownloadBlob(resumeId);
-  }
+  const blob = await getLocalResumeDownloadBlob(resumeId);
   if (!blob) {
     throw new Error('Unable to download resume file.');
   }

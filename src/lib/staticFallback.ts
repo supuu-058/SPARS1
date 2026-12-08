@@ -6,6 +6,21 @@ import {
   type ScreeningAnalysisResult,
 } from './ai-screener.ts';
 import {
+  RESUMES_STORAGE_PREFIX,
+  buildTextSummaryFromProfile,
+  deleteUserResumeRecord,
+  enrichCandidateProfileFromResume,
+  getResumeDownloadBlobFromStore,
+  getResumePdfBase64,
+  loadUserResumes,
+  readResumeFileInBrowser,
+  saveAllUserResumes,
+  saveUserResumeRecord,
+  setPrimaryUserResume,
+  uploadCandidateResumesInBrowser,
+  type StoredResume,
+} from './resumeStore.ts';
+import {
   getActiveUserMeta,
   loadCandidateProfile,
   loadCompanyProfile,
@@ -22,20 +37,12 @@ import type {
   NotificationItem,
   ParsedResumeProfile,
   ResumeAnalysis,
-  ResumeItem,
 } from '../types.ts';
 
 const JOBS_STORAGE_KEY = 'spars_static_jobs_v1';
 const SAVED_JOBS_PREFIX = 'spars_static_saved_';
-const RESUMES_PREFIX = 'spars_static_resumes_';
 const APPS_STORAGE_KEY = 'spars_static_apps_v1';
 const NOTIFS_PREFIX = 'spars_static_notifs_';
-
-interface StoredResume extends ResumeItem {
-  ownerUid: string;
-  extractedText: string;
-  base64Pdf: string | null;
-}
 
 interface StoredApp {
   application: ApplicationRecord['application'];
@@ -248,14 +255,6 @@ function saveAllApps(apps: StoredApp[]): void {
   writeJson(APPS_STORAGE_KEY, apps);
 }
 
-function getUserResumes(uid: string): StoredResume[] {
-  return readJson<StoredResume[]>(`${RESUMES_PREFIX}${uid}`, []);
-}
-
-function saveUserResumes(uid: string, list: StoredResume[]): void {
-  writeJson(`${RESUMES_PREFIX}${uid}`, list);
-}
-
 function getSavedJobIds(uid: string): number[] {
   return readJson<number[]>(`${SAVED_JOBS_PREFIX}${uid}`, []);
 }
@@ -318,6 +317,10 @@ async function runAIScreeningForResume(
   resume: StoredResume,
   existingProfile?: ParsedResumeProfile | null
 ): Promise<ResumeAnalysis> {
+  const uid = resume.ownerUid || getActiveUserMeta()?.uid || 'guest';
+  const pdfBase64 =
+    resume.base64Pdf || (await getResumePdfBase64(uid, resume.id)) || undefined;
+
   const aiResult = await analyzeResumeAgainstJobWithAI(
     resume.extractedText,
     existingProfile ?? resume.parsedProfile ?? null,
@@ -333,82 +336,20 @@ async function runAIScreeningForResume(
       location: job.location,
       employmentType: job.employmentType,
     },
-    resume.base64Pdf || undefined
+    pdfBase64
   );
 
   return toStoredAnalysis(appId, job.id, resume.id, aiResult);
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  const parts: string[] = [];
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
-  }
-  return btoa(parts.join(''));
-}
-
-async function readFileAsBase64AndText(
-  file: File
-): Promise<{ text: string; base64Pdf: string | null; mimeType: string }> {
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  const lower = file.name.toLowerCase();
-  const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
-  const isDocx =
-    file.type ===
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    lower.endsWith('.docx');
-
-  if (isPdf) {
-    return {
-      text: '',
-      base64Pdf: bytesToBase64(bytes),
-      mimeType: 'application/pdf',
-    };
-  }
-
-  if (isDocx) {
-    try {
-      const mammoth = await import('mammoth');
-      const result = await mammoth.extractRawText({ arrayBuffer: buf });
-      const text = (result.value || '').replace(/\u0000/g, '').trim();
-      return {
-        text,
-        base64Pdf: null,
-        mimeType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      };
-    } catch {
-      const rawDecoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-      const printable = rawDecoded
-        .replace(/[^\x20-\x7E\n\r]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      return {
-        text: printable.slice(0, 12000),
-        base64Pdf: null,
-        mimeType:
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      };
-    }
-  }
-
-  return {
-    text: new TextDecoder().decode(bytes).replace(/\u0000/g, '').trim(),
-    base64Pdf: null,
-    mimeType: 'text/plain',
-  };
-}
-
 function hydrateAppRecord(a: StoredApp, allJobs: Job[]): ApplicationRecord {
   const job = allJobs.find((j) => j.id === a.jobId) || SHOWCASE_JOBS[0];
   const allStoredResumes = readJson<StoredResume[]>(
-    `${RESUMES_PREFIX}${a.ownerUid}`,
+    `${RESUMES_STORAGE_PREFIX}${a.ownerUid}`,
     []
   );
   const recruiterResumes = a.recruiterUid
-    ? readJson<StoredResume[]>(`${RESUMES_PREFIX}${a.recruiterUid}`, [])
+    ? readJson<StoredResume[]>(`${RESUMES_STORAGE_PREFIX}${a.recruiterUid}`, [])
     : [];
   const res = [...allStoredResumes, ...recruiterResumes].find(
     (r) => r.id === a.resumeId
@@ -540,7 +481,7 @@ export async function handleStaticFallbackRequest<T>(
     const job = getAllJobs().find((j) => j.id === jobId);
     if (!job) throw new Error('Job posting not found.');
     const body = parseJsonBody();
-    const myResumes = getUserResumes(uid);
+    const myResumes = await loadUserResumes(uid);
     const chosenResume =
       myResumes.find((r) => r.id === Number(body.resumeId)) ||
       myResumes.find((r) => r.isPrimary) ||
@@ -731,7 +672,7 @@ export async function handleStaticFallbackRequest<T>(
 
   if (pathname === '/api/candidate/recommendations' && method === 'GET') {
     const profile = await loadCandidateProfile(uid);
-    const resumes = getUserResumes(uid);
+    const resumes = await loadUserResumes(uid);
     const primary = resumes.find((r) => r.isPrimary) || resumes[0];
     const skills = Array.from(
       new Set([
@@ -813,7 +754,9 @@ export async function handleStaticFallbackRequest<T>(
     if (!target) throw new Error('Application not found.');
     const job =
       getAllJobs().find((j) => j.id === target.jobId) || SHOWCASE_JOBS[0];
-    const res = getUserResumes(uid).find((r) => r.id === target.resumeId);
+    const res = (await loadUserResumes(uid)).find(
+      (r) => r.id === target.resumeId
+    );
     if (!res) throw new Error('Resume not found for analysis.');
     target.analysis = await runAIScreeningForResume(
       appId,
@@ -938,12 +881,14 @@ export async function handleStaticFallbackRequest<T>(
     let reanalyzedCount = 0;
     if (body.reanalyze) {
       const apps = getAllApps();
-      const resumes = getUserResumes(uid);
+      const resumes = await loadUserResumes(uid);
       for (const a of apps) {
         if (a.jobId === jobId) {
           const r =
             resumes.find((x) => x.id === a.resumeId) ||
-            getUserResumes(a.ownerUid).find((x) => x.id === a.resumeId);
+            (await loadUserResumes(a.ownerUid)).find(
+              (x) => x.id === a.resumeId
+            );
           if (r) {
             a.analysis = await runAIScreeningForResume(
               a.application.id,
@@ -977,12 +922,14 @@ export async function handleStaticFallbackRequest<T>(
     const apps = getAllApps();
     let count = 0;
     if (job) {
-      const resumes = getUserResumes(uid);
+      const resumes = await loadUserResumes(uid);
       for (const a of apps) {
         if (a.jobId === jobId) {
           const r =
             resumes.find((x) => x.id === a.resumeId) ||
-            getUserResumes(a.ownerUid).find((x) => x.id === a.resumeId);
+            (await loadUserResumes(a.ownerUid)).find(
+              (x) => x.id === a.resumeId
+            );
           if (r) {
             a.analysis = await runAIScreeningForResume(
               a.application.id,
@@ -1128,7 +1075,7 @@ export async function handleStaticFallbackRequest<T>(
       },
     ];
 
-    const resumes = getUserResumes(uid);
+    const resumes = await loadUserResumes(uid);
     const apps = getAllApps();
     sampleCandidates.forEach((sc, idx) => {
       const resId = jobId + idx + 1;
@@ -1252,7 +1199,7 @@ export async function handleStaticFallbackRequest<T>(
       });
     });
 
-    saveUserResumes(uid, resumes);
+    await saveAllUserResumes(uid, resumes);
     saveAllApps(apps);
     pushNotification(
       uid,
@@ -1347,8 +1294,10 @@ export async function handleStaticFallbackRequest<T>(
     const job =
       getAllJobs().find((j) => j.id === target.jobId) || SHOWCASE_JOBS[0];
     const res =
-      getUserResumes(uid).find((r) => r.id === target.resumeId) ||
-      getUserResumes(target.ownerUid).find((r) => r.id === target.resumeId);
+      (await loadUserResumes(uid)).find((r) => r.id === target.resumeId) ||
+      (await loadUserResumes(target.ownerUid)).find(
+        (r) => r.id === target.resumeId
+      );
     if (!res) throw new Error('Resume not found for re-analysis.');
     target.analysis = await runAIScreeningForResume(
       appId,
@@ -1484,9 +1433,9 @@ export async function handleStaticFallbackRequest<T>(
     return hydrateAppRecord(target, getAllJobs()) as T;
   }
 
-  // --- Resumes ---
+  // --- Resumes (100% browser FileReader + Gemini AI + Firestore & localStorage) ---
   if (pathname === '/api/resumes' && method === 'GET') {
-    const resumes = getUserResumes(uid);
+    const resumes = await loadUserResumes(uid);
     return { resumes } as T;
   }
 
@@ -1496,25 +1445,29 @@ export async function handleStaticFallbackRequest<T>(
       ? fd.getAll('files').filter((f): f is File => f instanceof File)
       : [];
     const jobIdVal = fd?.get('jobId') ? Number(fd.get('jobId')) : null;
-    const existing = getUserResumes(uid);
-    const uploaded: Array<Record<string, unknown>> = [];
-    let pendingCount = 0;
 
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (i > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      }
-      const { text, base64Pdf, mimeType } = await readFileAsBase64AndText(file);
-      const id = Date.now() + i;
-      const fallbackName = file.name
-        .replace(/\.(pdf|docx|txt)$/i, '')
-        .replace(/[_-]+/g, ' ')
-        .trim();
+    if (files.length === 0) {
+      throw new Error('Please select at least one PDF, DOCX, or TXT file.');
+    }
 
-      if (jobIdVal && activeMeta?.role === 'recruiter') {
-        const job = getAllJobs().find((j) => j.id === jobIdVal);
-        if (!job) throw new Error('Target job posting not found.');
+    if (jobIdVal && activeMeta?.role === 'recruiter') {
+      const job = getAllJobs().find((j) => j.id === jobIdVal);
+      if (!job) throw new Error('Target job posting not found.');
+
+      const uploaded: Array<Record<string, unknown>> = [];
+      let pendingCount = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (i > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        const { text, base64Pdf, mimeType } = await readResumeFileInBrowser(file);
+        const id = Date.now() + i;
+        const fallbackName = file.name
+          .replace(/\.(pdf|docx|txt|md|rtf)$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .trim();
 
         let aiResult: ScreeningAnalysisResult | null = null;
         try {
@@ -1548,6 +1501,12 @@ export async function handleStaticFallbackRequest<T>(
         const candEmail =
           parsedProfile?.email ||
           `${candName.toLowerCase().replace(/[^a-z0-9]/g, '.')}@candidate.local`;
+        const resolvedText =
+          text || buildTextSummaryFromProfile(parsedProfile, candName);
+        const appId = Date.now() + i + 500;
+        const analysis = aiResult
+          ? toStoredAnalysis(appId, jobIdVal, id, aiResult)
+          : null;
 
         const item: StoredResume = {
           id,
@@ -1562,16 +1521,18 @@ export async function handleStaticFallbackRequest<T>(
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           ownerUid: uid,
-          extractedText: text || parsedProfile?.summary || candName,
-          base64Pdf,
+          extractedText: resolvedText,
+          base64Pdf: null,
           candidateName: candName,
           candidateEmail: candEmail,
           jobTitle: job.title,
           jobCode: job.jobCode,
+          applicationId: appId,
+          matchScore: analysis?.matchScore ?? null,
+          stage: aiResult ? 'screening' : 'new',
         };
-        existing.unshift(item);
+        await saveUserResumeRecord(uid, item, base64Pdf);
 
-        const appId = Date.now() + i + 500;
         const cand: CandidateProfile = {
           id,
           fullName: candName,
@@ -1588,12 +1549,6 @@ export async function handleStaticFallbackRequest<T>(
           linkedinUrl: '',
           portfolioUrl: '',
         };
-        const analysis = aiResult
-          ? toStoredAnalysis(appId, jobIdVal, id, aiResult)
-          : null;
-        item.applicationId = appId;
-        item.matchScore = analysis?.matchScore ?? null;
-        item.stage = aiResult ? 'screening' : 'new';
 
         const apps = getAllApps();
         apps.unshift({
@@ -1620,6 +1575,7 @@ export async function handleStaticFallbackRequest<T>(
           notes: [],
         });
         saveAllApps(apps);
+
         uploaded.push({
           resumeId: id,
           applicationId: appId,
@@ -1627,50 +1583,19 @@ export async function handleStaticFallbackRequest<T>(
           matchScore: analysis?.matchScore ?? null,
           aiScreened: Boolean(aiResult),
         });
-      } else {
-        let parsedProfile: ParsedResumeProfile | null = null;
-        try {
-          parsedProfile = await extractResumeProfileWithAI(
-            text,
-            file.name,
-            base64Pdf || undefined
-          );
-        } catch (aiErr) {
-          if (!isTransientAIScreenerError(aiErr)) {
-            throw aiErr;
-          }
-          pendingCount++;
-        }
-
-        const item: StoredResume = {
-          id,
-          candidateId: userNumericId,
-          jobId: jobIdVal,
-          title: file.name.replace(/\.[^/.]+$/, ''),
-          fileName: file.name,
-          mimeType,
-          fileSize: file.size,
-          parsedProfile,
-          isPrimary: existing.length === 0 && i === 0,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          ownerUid: uid,
-          extractedText: text || parsedProfile?.summary || file.name,
-          base64Pdf,
-        };
-        existing.unshift(item);
-        uploaded.push(item as unknown as Record<string, unknown>);
       }
+
+      return {
+        uploaded,
+        warning:
+          pendingCount > 0
+            ? `${pendingCount} resume(s) were saved, but AI screening is temporarily busy due to high demand. You can run AI analysis manually from the row.`
+            : undefined,
+      } as T;
     }
 
-    saveUserResumes(uid, existing);
-    return {
-      uploaded,
-      warning:
-        pendingCount > 0
-          ? `${pendingCount} resume(s) were saved, but AI screening is temporarily busy due to high demand. You can run AI analysis manually from the row.`
-          : undefined,
-    } as T;
+    const result = await uploadCandidateResumesInBrowser(uid, files);
+    return result as T;
   }
 
   const resumePreviewMatch = pathname.match(
@@ -1678,8 +1603,11 @@ export async function handleStaticFallbackRequest<T>(
   );
   if (resumePreviewMatch && method === 'GET') {
     const resumeId = Number(resumePreviewMatch[1]);
-    const res = getUserResumes(uid).find((r) => r.id === resumeId);
+    const resumes = await loadUserResumes(uid);
+    const res = resumes.find((r) => r.id === resumeId);
     if (!res) throw new Error('Resume not found.');
+    const base64Pdf =
+      res.base64Pdf || (await getResumePdfBase64(uid, resumeId));
     return {
       id: res.id,
       title: res.title,
@@ -1688,14 +1616,14 @@ export async function handleStaticFallbackRequest<T>(
       fileSize: res.fileSize,
       extractedText: res.extractedText,
       parsedProfile: res.parsedProfile,
-      base64Pdf: res.base64Pdf,
+      base64Pdf,
     } as T;
   }
 
   const resumeUpdateMatch = pathname.match(/^\/api\/resumes\/(\d+)$/);
   if (resumeUpdateMatch && method === 'PUT') {
     const resumeId = Number(resumeUpdateMatch[1]);
-    const resumes = getUserResumes(uid);
+    const resumes = await loadUserResumes(uid);
     const target = resumes.find((r) => r.id === resumeId);
     if (!target) throw new Error('Resume not found.');
     let reanalyzedCount = 0;
@@ -1703,18 +1631,30 @@ export async function handleStaticFallbackRequest<T>(
     if (options.body instanceof FormData) {
       const file = options.body.get('file');
       if (file instanceof File) {
-        const { text, base64Pdf, mimeType } = await readFileAsBase64AndText(file);
-        target.fileName = file.name;
-        target.fileSize = file.size;
-        target.mimeType = mimeType;
-        target.extractedText = text;
-        target.base64Pdf = base64Pdf;
-        target.parsedProfile = await extractResumeProfileWithAI(
+        const { text, base64Pdf, mimeType } =
+          await readResumeFileInBrowser(file);
+        const parsedProfile = await extractResumeProfileWithAI(
           text,
           file.name,
           base64Pdf || undefined
         );
-        target.updatedAt = new Date().toISOString();
+        const updated: StoredResume = {
+          ...target,
+          fileName: file.name,
+          fileSize: file.size,
+          mimeType,
+          extractedText:
+            text || buildTextSummaryFromProfile(parsedProfile, file.name),
+          base64Pdf: null,
+          parsedProfile,
+          updatedAt: new Date().toISOString(),
+        };
+        await saveUserResumeRecord(uid, updated, base64Pdf);
+        await enrichCandidateProfileFromResume(
+          uid,
+          parsedProfile,
+          Boolean(updated.isPrimary)
+        );
 
         const apps = getAllApps();
         const allJobs = getAllJobs();
@@ -1725,33 +1665,30 @@ export async function handleStaticFallbackRequest<T>(
               a.analysis = await runAIScreeningForResume(
                 a.application.id,
                 job,
-                target,
-                target.parsedProfile
+                { ...updated, base64Pdf },
+                updated.parsedProfile
               );
               reanalyzedCount++;
             }
           }
         }
         saveAllApps(apps);
+        return { resume: updated, reanalyzedCount } as T;
       }
     } else {
       const body = parseJsonBody();
       if (body.isPrimary) {
-        resumes.forEach((r) => {
-          r.isPrimary = r.id === resumeId;
-        });
+        const updatedList = await setPrimaryUserResume(uid, resumeId);
+        const primary = updatedList.find((r) => r.id === resumeId) || target;
+        return { resume: primary, reanalyzedCount: 0 } as T;
       }
     }
-    saveUserResumes(uid, resumes);
     return { resume: target, reanalyzedCount } as T;
   }
 
   if (resumeUpdateMatch && method === 'DELETE') {
     const resumeId = Number(resumeUpdateMatch[1]);
-    saveUserResumes(
-      uid,
-      getUserResumes(uid).filter((r) => r.id !== resumeId)
-    );
+    await deleteUserResumeRecord(uid, resumeId);
     return { deleted: true } as T;
   }
 
@@ -1779,19 +1716,9 @@ export async function handleStaticFallbackRequest<T>(
   throw new Error(`Endpoint ${pathname} is unavailable offline.`);
 }
 
-export function getLocalResumeDownloadBlob(resumeId: number): Blob | null {
+export async function getLocalResumeDownloadBlob(
+  resumeId: number
+): Promise<Blob | null> {
   const uid = getActiveUserMeta()?.uid || 'guest';
-  const res = getUserResumes(uid).find((r) => r.id === resumeId);
-  if (!res) return null;
-  if (res.base64Pdf) {
-    const byteChars = atob(res.base64Pdf);
-    const byteNumbers = new Array(byteChars.length);
-    for (let i = 0; i < byteChars.length; i++) {
-      byteNumbers[i] = byteChars.charCodeAt(i);
-    }
-    return new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
-  }
-  return new Blob([res.extractedText || res.fileName], {
-    type: 'text/plain;charset=utf-8',
-  });
+  return getResumeDownloadBlobFromStore(uid, resumeId);
 }
