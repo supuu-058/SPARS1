@@ -1,4 +1,9 @@
 import { auth } from './firebase.ts';
+import { getActiveUserMeta } from './userStore.ts';
+import {
+  getLocalResumeDownloadBlob,
+  handleStaticFallbackRequest,
+} from './staticFallback.ts';
 
 const SESSION_STORAGE_KEY = 'meridian_session_token';
 let inMemoryToken: string | null = null;
@@ -67,6 +72,12 @@ export async function apiFetch<T>(
     if (token) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+    const meta = getActiveUserMeta();
+    if (meta && (meta.role === 'recruiter' || meta.role === 'candidate')) {
+      headers.set('X-SPARS-Role', meta.role);
+      if (meta.fullName) headers.set('X-SPARS-Name', meta.fullName);
+      if (meta.companyName) headers.set('X-SPARS-Company', meta.companyName);
+    }
     if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
@@ -76,7 +87,15 @@ export async function apiFetch<T>(
     });
   };
 
-  let res = await runRequest(false);
+  let res: Response;
+  try {
+    res = await runRequest(false);
+  } catch {
+    if (path.startsWith('/api/')) {
+      return handleStaticFallbackRequest<T>(path, options);
+    }
+    throw new Error('Network request failed.');
+  }
 
   if (res.status === 401) {
     if (auth.currentUser && (!inMemoryToken || !inMemoryToken.startsWith('mt_'))) {
@@ -87,6 +106,17 @@ export async function apiFetch<T>(
   }
 
   const contentType = res.headers.get('content-type') || '';
+
+  // On static hosts (e.g. Firebase Hosting), /api/* returns 404 or SPA HTML fallback
+  if (
+    path.startsWith('/api/') &&
+    (res.status === 404 ||
+      (!contentType.includes('application/json') &&
+        contentType.includes('text/html')))
+  ) {
+    return handleStaticFallbackRequest<T>(path, options);
+  }
+
   const data = contentType.includes('application/json')
     ? await res.json()
     : await res.text();
@@ -112,14 +142,27 @@ export async function downloadResumeFile(resumeId: number, fileName: string) {
     return fetch(`/api/resumes/${resumeId}/download`, { headers });
   };
 
-  let res = await fetchDownload(false);
-  if (res.status === 401 && auth.currentUser && (!inMemoryToken || !inMemoryToken.startsWith('mt_'))) {
-    res = await fetchDownload(true);
+  let blob: Blob | null = null;
+  try {
+    let res = await fetchDownload(false);
+    if (res.status === 401 && auth.currentUser && (!inMemoryToken || !inMemoryToken.startsWith('mt_'))) {
+      res = await fetchDownload(true);
+    }
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && !ct.includes('text/html')) {
+      blob = await res.blob();
+    }
+  } catch {
+    // Fall back to local resume blob
   }
-  if (!res.ok) {
+
+  if (!blob) {
+    blob = getLocalResumeDownloadBlob(resumeId);
+  }
+  if (!blob) {
     throw new Error('Unable to download resume file.');
   }
-  const blob = await res.blob();
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

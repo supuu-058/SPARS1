@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Briefcase, CheckCircle2, KeyRound, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
-import { apiFetch } from '../lib/api.ts';
 import { BrandLogo, ErrorBanner } from './ui/Common.tsx';
 import type { AppView } from '../types.ts';
 
@@ -24,6 +23,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     registerWithEmail,
     loginWithGoogle,
     completePendingRole,
+    sendPasswordReset,
   } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(initialMode);
@@ -32,9 +32,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryToken, setRecoveryToken] = useState('');
-  const [issuedRecoveryToken, setIssuedRecoveryToken] = useState<string | null>(null);
-  const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -184,28 +181,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setError(null);
     setNotice(null);
     try {
-      if (!issuedRecoveryToken) {
-        const res = await apiFetch<{ message: string; recoveryToken?: string }>(
-          '/api/auth/forgot-password',
-          {
-            method: 'POST',
-            body: JSON.stringify({ email }),
-          }
-        );
-        setNotice(res.message);
-        if (res.recoveryToken) {
-          setIssuedRecoveryToken(res.recoveryToken);
-          setRecoveryToken(res.recoveryToken);
-        }
-      } else {
-        const res = await apiFetch<{ message: string }>('/api/auth/reset-password', {
-          method: 'POST',
-          body: JSON.stringify({ email, token: recoveryToken, newPassword }),
-        });
-        setNotice(res.message);
-        setIssuedRecoveryToken(null);
-        setMode('signin');
-      }
+      await sendPasswordReset(email);
+      setNotice(
+        `Password reset email sent to ${email.trim()}. Check your inbox (and spam folder) to set a new password.`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Password recovery failed.');
     } finally {
@@ -242,7 +221,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               ? 'Access your recruiter pipeline or candidate workspace.'
               : mode === 'signup'
               ? 'Select your role to launch a tailored dashboard.'
-              : 'Verify your email and set a new account password.'}
+              : 'Enter your email and we will send you a password reset link.'}
           </p>
         </div>
 
@@ -284,14 +263,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           {notice && (
             <div className="flex items-start gap-2.5 bg-[#ECFDF5] border border-[#BBF7D0] text-[#166534] px-4 py-3 rounded-lg text-sm">
               <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
-              <div className="space-y-1">
-                <p>{notice}</p>
-                {issuedRecoveryToken && (
-                  <p className="font-mono text-xs break-all">
-                    Verification token: {issuedRecoveryToken}
-                  </p>
-                )}
-              </div>
+              <p>{notice}</p>
             </div>
           )}
 
@@ -311,52 +283,19 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 />
               </div>
 
-              {issuedRecoveryToken && (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-[#263238] mb-1.5">
-                      Recovery Token
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={recoveryToken}
-                      onChange={(e) => setRecoveryToken(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#D4D1C7] rounded-lg focus:outline-none focus:border-[#17243A]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#263238] mb-1.5">
-                      New Password (8+ characters)
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-sm border border-[#D4D1C7] rounded-lg focus:outline-none focus:border-[#17243A]"
-                    />
-                  </div>
-                </>
-              )}
-
               <button
                 type="submit"
                 disabled={busy}
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-semibold text-white bg-[#17243A] hover:bg-[#233654] rounded-lg transition-colors disabled:opacity-60"
               >
                 <KeyRound className="w-4 h-4" />
-                <span>
-                  {issuedRecoveryToken ? 'Update Password' : 'Generate Recovery Token'}
-                </span>
+                <span>{busy ? 'Sending...' : 'Send Password Reset Email'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   setMode('signin');
-                  setIssuedRecoveryToken(null);
                   setError(null);
                   setNotice(null);
                 }}

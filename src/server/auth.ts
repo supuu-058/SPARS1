@@ -168,7 +168,11 @@ export interface AuthRequest extends Request {
   authProvider?: 'firebase' | 'session';
 }
 
-async function resolveAuthUser(authHeader?: string): Promise<{ user: DbUser; provider: 'firebase' | 'session' } | null> {
+async function resolveAuthUser(
+  authHeader?: string,
+  roleHint?: string,
+  nameHint?: string
+): Promise<{ user: DbUser; provider: 'firebase' | 'session' } | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
   }
@@ -201,12 +205,27 @@ async function resolveAuthUser(authHeader?: string): Promise<{ user: DbUser; pro
   }
 
   const email = decoded.email || `${decoded.uid}@firebase.local`;
-  const user = await getOrCreateFirebaseUser(
+  let user = await getOrCreateFirebaseUser(
     decoded.uid,
     email,
-    decoded.name,
+    decoded.name || nameHint,
     decoded.picture
   );
+  if (
+    user.role === 'pending' &&
+    (roleHint === 'recruiter' || roleHint === 'candidate')
+  ) {
+    const [updated] = await db
+      .update(users)
+      .set({
+        role: roleHint,
+        fullName: user.fullName || nameHint || email.split('@')[0],
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, user.id))
+      .returning();
+    if (updated) user = updated;
+  }
   return { user, provider: 'firebase' };
 }
 
@@ -216,7 +235,13 @@ export const requireAuth = async (
   next: NextFunction
 ) => {
   try {
-    const resolved = await resolveAuthUser(req.headers.authorization);
+    const roleHint = req.headers['x-spars-role'];
+    const nameHint = req.headers['x-spars-name'];
+    const resolved = await resolveAuthUser(
+      req.headers.authorization,
+      typeof roleHint === 'string' ? roleHint : undefined,
+      typeof nameHint === 'string' ? nameHint : undefined
+    );
     if (!resolved) {
       return res.status(401).json({ error: 'Authentication required. Please sign in.' });
     }
@@ -238,7 +263,13 @@ export const optionalAuth = async (
   next: NextFunction
 ) => {
   try {
-    const resolved = await resolveAuthUser(req.headers.authorization);
+    const roleHint = req.headers['x-spars-role'];
+    const nameHint = req.headers['x-spars-name'];
+    const resolved = await resolveAuthUser(
+      req.headers.authorization,
+      typeof roleHint === 'string' ? roleHint : undefined,
+      typeof nameHint === 'string' ? nameHint : undefined
+    );
     if (resolved) {
       req.dbUser = resolved.user;
       req.authProvider = resolved.provider;

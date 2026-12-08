@@ -1479,7 +1479,7 @@ export const NotificationsView: React.FC<SharedViewProps> = ({ onNavigate }) => 
 };
 
 export const SettingsView: React.FC = () => {
-  const { user, refreshSession } = useAuth();
+  const { user, updateAccountProfile } = useAuth();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [location, setLocation] = useState(user?.location || '');
@@ -1495,19 +1495,15 @@ export const SettingsView: React.FC = () => {
     setError(null);
     setSavedMsg(null);
     try {
-      await apiFetch('/api/auth/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          fullName,
-          phone,
-          location,
-          ...(newPassword ? { currentPassword, newPassword } : {}),
-        }),
+      await updateAccountProfile({
+        fullName,
+        phone,
+        location,
+        ...(newPassword ? { currentPassword, newPassword } : {}),
       });
       setCurrentPassword('');
       setNewPassword('');
       setSavedMsg('Account settings saved.');
-      await refreshSession();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Save failed.');
     } finally {

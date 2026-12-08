@@ -1,0 +1,1312 @@
+import { matchesIndiaLocationFilter } from './india.ts';
+import {
+  getActiveUserMeta,
+  loadCandidateProfile,
+  loadCompanyProfile,
+  numericIdFromUid,
+  saveCandidateProfile,
+  saveCompanyProfile,
+} from './userStore.ts';
+import type {
+  AnalyticsData,
+  ApplicationRecord,
+  CandidateProfile,
+  Company,
+  Job,
+  NotificationItem,
+  ParsedResumeProfile,
+  ResumeAnalysis,
+  ResumeItem,
+} from '../types.ts';
+
+const JOBS_STORAGE_KEY = 'spars_static_jobs_v1';
+const SAVED_JOBS_PREFIX = 'spars_static_saved_';
+const RESUMES_PREFIX = 'spars_static_resumes_';
+const APPS_STORAGE_KEY = 'spars_static_apps_v1';
+const NOTIFS_PREFIX = 'spars_static_notifs_';
+
+interface StoredResume extends ResumeItem {
+  ownerUid: string;
+  extractedText: string;
+  base64Pdf: string | null;
+}
+
+interface StoredApp {
+  application: ApplicationRecord['application'];
+  jobId: number;
+  ownerUid: string;
+  recruiterUid: string;
+  candidate: CandidateProfile;
+  resumeId: number;
+  analysis: ResumeAnalysis | null;
+  notes: NonNullable<ApplicationRecord['notes']>;
+}
+
+const INDUSGRID_COMPANY: Company = {
+  id: 9001,
+  name: 'IndusGrid Systems',
+  industry: 'Enterprise Cloud & FinTech Infrastructure',
+  size: '250-500 employees',
+  website: 'https://indusgridsystems.in',
+  headquarters: 'Bengaluru, Karnataka',
+  description:
+    'IndusGrid Systems builds resilient distributed telemetry and developer infrastructure for regulated Indian financial and logistics enterprises.',
+  logoInitials: 'IG',
+};
+
+const PRANA_COMPANY: Company = {
+  id: 9002,
+  name: 'Prana Health Tech',
+  industry: 'Healthcare & Clinical Analytics',
+  size: '100-250 employees',
+  website: 'https://pranahealth.in',
+  headquarters: 'Hyderabad, Telangana',
+  description:
+    'Prana Health Tech partners with leading Indian hospital networks to turn complex clinical records into real-time care coordination workflows.',
+  logoInitials: 'PH',
+};
+
+const SHOWCASE_JOBS: Job[] = [
+  {
+    id: 9101,
+    jobCode: 'MT-1041',
+    companyId: 9001,
+    recruiterUserId: 9001,
+    title: 'Senior Full-Stack TypeScript Engineer',
+    department: 'Core Platform',
+    description:
+      'Lead architecture and delivery of high-throughput enterprise workflow consoles using TypeScript, React, Node.js, and PostgreSQL. You will collaborate closely with product design and infrastructure teams in Bengaluru to build accessible, low-latency customer interfaces and reliable API services.',
+    requiredSkills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'REST APIs'],
+    preferredSkills: ['Drizzle ORM', 'Docker', 'AWS', 'GraphQL', 'CI/CD'],
+    minExperienceYears: 5,
+    educationRequirement: 'B.Tech / B.E. in Computer Science or equivalent',
+    salaryMin: 2200000,
+    salaryMax: 3200000,
+    salaryCurrency: 'INR',
+    location: 'Bengaluru, Karnataka',
+    workMode: 'Hybrid',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    company: INDUSGRID_COMPANY,
+  },
+  {
+    id: 9102,
+    jobCode: 'MT-1042',
+    companyId: 9001,
+    recruiterUserId: 9001,
+    title: 'Cloud Infrastructure Architect',
+    department: 'Platform Reliability',
+    description:
+      'Design multi-region Kubernetes clusters, automated failover pipelines, and zero-trust service meshes supporting 99.99% enterprise SLAs across Mumbai and Hyderabad availability zones.',
+    requiredSkills: ['Kubernetes', 'Terraform', 'AWS', 'Go', 'Linux'],
+    preferredSkills: ['GCP', 'Prometheus', 'OpenTelemetry', 'Istio'],
+    minExperienceYears: 7,
+    educationRequirement: 'B.Tech / M.Tech in Engineering',
+    salaryMin: 2800000,
+    salaryMax: 4000000,
+    salaryCurrency: 'INR',
+    location: 'Remote (India)',
+    workMode: 'Remote',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-02T10:00:00.000Z',
+    company: INDUSGRID_COMPANY,
+  },
+  {
+    id: 9103,
+    jobCode: 'MT-1043',
+    companyId: 9001,
+    recruiterUserId: 9001,
+    title: 'Staff Product Designer — Design Systems',
+    department: 'Product Design',
+    description:
+      'Own our multi-product editorial SaaS design system, accessibility standards (WCAG AA), and interactive data visualization patterns across developer and enterprise FinTech dashboards.',
+    requiredSkills: ['Figma', 'Design Systems', 'Accessibility (WCAG)', 'Prototyping'],
+    preferredSkills: ['React', 'Tailwind CSS', 'Data Visualization', 'User Research'],
+    minExperienceYears: 6,
+    educationRequirement: "Bachelor's in Design (B.Des), HCI, or equivalent experience",
+    salaryMin: 2000000,
+    salaryMax: 2800000,
+    salaryCurrency: 'INR',
+    location: 'Mumbai, Maharashtra',
+    workMode: 'Hybrid',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-03T10:00:00.000Z',
+    company: INDUSGRID_COMPANY,
+  },
+  {
+    id: 9104,
+    jobCode: 'MT-2018',
+    companyId: 9002,
+    recruiterUserId: 9002,
+    title: 'Lead Machine Learning Engineer',
+    department: 'Clinical Intelligence',
+    description:
+      'Build and deploy transparent clinical NLP and predictive risk models using Python, PyTorch, and structured medical ontologies for Indian hospital networks.',
+    requiredSkills: ['Python', 'PyTorch', 'NLP', 'Machine Learning', 'SQL'],
+    preferredSkills: ['FastAPI', 'MLOps', 'FHIR', 'Docker', 'Evaluation Frameworks'],
+    minExperienceYears: 5,
+    educationRequirement: 'M.Tech / M.S. or PhD in ML, Data Science, or Computer Science',
+    salaryMin: 2500000,
+    salaryMax: 3800000,
+    salaryCurrency: 'INR',
+    location: 'Hyderabad, Telangana',
+    workMode: 'Hybrid',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-04T10:00:00.000Z',
+    company: PRANA_COMPANY,
+  },
+  {
+    id: 9105,
+    jobCode: 'MT-2019',
+    companyId: 9002,
+    recruiterUserId: 9002,
+    title: 'Clinical Data Analyst',
+    department: 'Health Outcomes',
+    description:
+      'Partner with hospital quality directors across India to model patient throughput, readmission metrics, and longitudinal cohort outcomes using SQL, Python, and executive reporting dashboards.',
+    requiredSkills: ['SQL', 'PostgreSQL', 'Python', 'Data Modeling', 'Tableau'],
+    preferredSkills: ['dbt', 'HL7/FHIR', 'Statistics', 'R'],
+    minExperienceYears: 3,
+    educationRequirement: "Bachelor's in Data Science, Statistics, or Mathematics",
+    salaryMin: 1000000,
+    salaryMax: 1600000,
+    salaryCurrency: 'INR',
+    location: 'Pune, Maharashtra',
+    workMode: 'Remote',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-05T10:00:00.000Z',
+    company: PRANA_COMPANY,
+  },
+  {
+    id: 9106,
+    jobCode: 'MT-2020',
+    companyId: 9002,
+    recruiterUserId: 9002,
+    title: 'Product Manager — Care Workflows',
+    department: 'Product',
+    description:
+      'Drive roadmap strategy and discovery with clinical operations teams across Delhi NCR. Translate complex regulatory and hospital workflow needs into measurable product milestones.',
+    requiredSkills: ['Product Strategy', 'SQL', 'User Discovery', 'Agile', 'Roadmapping'],
+    preferredSkills: ['Healthcare SaaS', 'B2B Enterprise', 'A/B Testing'],
+    minExperienceYears: 4,
+    educationRequirement: "Bachelor's / MBA or equivalent",
+    salaryMin: 1800000,
+    salaryMax: 2600000,
+    salaryCurrency: 'INR',
+    location: 'Gurugram, Delhi NCR',
+    workMode: 'On-site',
+    employmentType: 'Full-time',
+    status: 'open',
+    createdAt: '2026-12-06T10:00:00.000Z',
+    company: PRANA_COMPANY,
+  },
+];
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getAllJobs(): Job[] {
+  const custom = readJson<Job[]>(JOBS_STORAGE_KEY, []);
+  return [...custom, ...SHOWCASE_JOBS];
+}
+
+function getCustomJobs(): Job[] {
+  return readJson<Job[]>(JOBS_STORAGE_KEY, []);
+}
+
+function getAllApps(): StoredApp[] {
+  return readJson<StoredApp[]>(APPS_STORAGE_KEY, []);
+}
+
+function saveAllApps(apps: StoredApp[]): void {
+  writeJson(APPS_STORAGE_KEY, apps);
+}
+
+function getUserResumes(uid: string): StoredResume[] {
+  return readJson<StoredResume[]>(`${RESUMES_PREFIX}${uid}`, []);
+}
+
+function saveUserResumes(uid: string, list: StoredResume[]): void {
+  writeJson(`${RESUMES_PREFIX}${uid}`, list);
+}
+
+function getSavedJobIds(uid: string): number[] {
+  return readJson<number[]>(`${SAVED_JOBS_PREFIX}${uid}`, []);
+}
+
+function getNotifications(uid: string): NotificationItem[] {
+  return readJson<NotificationItem[]>(`${NOTIFS_PREFIX}${uid}`, []);
+}
+
+function pushNotification(uid: string, title: string, message: string, type = 'info', linkView: string | null = null) {
+  const list = getNotifications(uid);
+  list.unshift({
+    id: Date.now() + Math.floor(Math.random() * 1000),
+    userId: numericIdFromUid(uid),
+    title,
+    message,
+    type,
+    linkView,
+    isRead: false,
+    createdAt: new Date().toISOString(),
+  });
+  writeJson(`${NOTIFS_PREFIX}${uid}`, list.slice(0, 50));
+}
+
+const KNOWN_SKILLS = [
+  'TypeScript', 'JavaScript', 'React', 'Node.js', 'PostgreSQL', 'SQL', 'Python',
+  'Docker', 'AWS', 'GCP', 'Kubernetes', 'Terraform', 'Go', 'Linux', 'GraphQL',
+  'REST APIs', 'Figma', 'Tailwind CSS', 'PyTorch', 'NLP', 'Machine Learning',
+  'FastAPI', 'Product Strategy', 'Agile', 'MongoDB', 'Next.js', 'Java', 'C++',
+];
+
+function extractLocalResumeProfile(text: string, fallbackName: string, fallbackEmail: string): ParsedResumeProfile {
+  const lower = text.toLowerCase();
+  const detectedSkills = KNOWN_SKILLS.filter((s) => lower.includes(s.toLowerCase()));
+  const expMatch = text.match(/(\d{1,2})\+?\s*(?:years|yrs)/i);
+  const years = expMatch ? Math.min(35, Number(expMatch[1])) : 3;
+
+  return {
+    candidateName: fallbackName,
+    email: fallbackEmail,
+    phone: '',
+    location: 'Bengaluru, Karnataka',
+    summary: text.slice(0, 260).replace(/\s+/g, ' ').trim() || 'Uploaded candidate resume.',
+    totalExperienceYears: years,
+    skills: detectedSkills.length > 0 ? detectedSkills : ['Communication', 'Problem Solving'],
+    education: [{ degree: "Bachelor's Degree", institution: '', year: '' }],
+    certifications: [],
+    workHistory: [
+      {
+        title: 'Relevant Experience',
+        company: 'Uploaded Profile',
+        duration: `${years} years`,
+        highlights: [text.slice(0, 180).replace(/\s+/g, ' ').trim()].filter(Boolean),
+      },
+    ],
+  };
+}
+
+function computeLocalAnalysis(
+  appId: number,
+  job: Job,
+  resume: StoredResume,
+  candidateProfile?: CandidateProfile | null
+): ResumeAnalysis {
+  const parsed = resume.parsedProfile || extractLocalResumeProfile(resume.extractedText, candidateProfile?.fullName || 'Candidate', candidateProfile?.email || '');
+  const candSkills = Array.from(new Set([...(parsed.skills || []), ...(candidateProfile?.skills || [])]));
+  const candSkillsLower = candSkills.map((s) => s.toLowerCase());
+
+  const matchedReq = (job.requiredSkills || []).filter((s) =>
+    candSkillsLower.some((cs) => cs.includes(s.toLowerCase()) || s.toLowerCase().includes(cs))
+  );
+  const matchedPref = (job.preferredSkills || []).filter((s) =>
+    candSkillsLower.some((cs) => cs.includes(s.toLowerCase()) || s.toLowerCase().includes(cs))
+  );
+  const missingSkills = (job.requiredSkills || []).filter((s) => !matchedReq.includes(s));
+  const matchedAll = Array.from(new Set([...matchedReq, ...matchedPref]));
+  const additionalSkills = candSkills.filter(
+    (cs) => !matchedAll.some((m) => m.toLowerCase() === cs.toLowerCase())
+  );
+
+  const reqScore = job.requiredSkills.length > 0 ? Math.round((matchedReq.length / job.requiredSkills.length) * 100) : 75;
+  const prefScore = job.preferredSkills.length > 0 ? Math.round((matchedPref.length / job.preferredSkills.length) * 100) : 65;
+  const actualYears = parsed.totalExperienceYears || candidateProfile?.yearsExperience || 0;
+  const expScore = job.minExperienceYears > 0 ? Math.min(100, Math.round((actualYears / job.minExperienceYears) * 100)) : 90;
+  const eduScore = 85;
+  const matchScore = Math.round(reqScore * 0.45 + prefScore * 0.2 + expScore * 0.25 + eduScore * 0.1);
+
+  return {
+    id: appId,
+    applicationId: appId,
+    jobId: job.id,
+    resumeId: resume.id,
+    matchScore,
+    scoreBreakdown: {
+      requiredSkillsScore: reqScore,
+      preferredSkillsScore: prefScore,
+      experienceScore: expScore,
+      educationScore: eduScore,
+      weights: { requiredSkills: 0.45, preferredSkills: 0.2, experience: 0.25, education: 0.1 },
+      formulaSummary: `(${reqScore}% × 45%) + (${prefScore}% × 20%) + (${expScore}% × 25%) + (${eduScore}% × 10%) = ${matchScore}%`,
+    },
+    matchedSkills: matchedAll,
+    missingSkills,
+    additionalSkills,
+    experienceComparison: {
+      requiredYears: job.minExperienceYears,
+      actualYears,
+      assessment:
+        actualYears >= job.minExperienceYears
+          ? `Meets or exceeds the ${job.minExperienceYears}-year target with ${actualYears} years of experience.`
+          : `${actualYears} years detected vs. ${job.minExperienceYears} years target.`,
+    },
+    suitabilityExplanation: `Matched ${matchedReq.length} of ${job.requiredSkills.length} required skills and ${matchedPref.length} preferred qualifications for ${job.title}.`,
+    strengths:
+      matchedAll.length > 0
+        ? [`Verified alignment on ${matchedAll.slice(0, 4).join(', ')}`]
+        : ['Profile submitted with relevant background'],
+    weaknesses:
+      missingSkills.length > 0
+        ? [`Missing explicit evidence for: ${missingSkills.join(', ')}`]
+        : [],
+    candidateImprovements:
+      missingSkills.length > 0
+        ? [`Highlight hands-on project deliverables demonstrating ${missingSkills.slice(0, 3).join(', ')}.`]
+        : ['Quantify measurable outcomes and architecture scope across recent roles.'],
+    extractedResumeData: parsed,
+    modelUsed: 'local-qualification-matcher',
+    analyzedAt: new Date().toISOString(),
+  };
+}
+
+async function readFileAsBase64AndText(file: File): Promise<{ text: string; base64Pdf: string | null }> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const base64 = btoa(binary);
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  let text = '';
+  if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) {
+    text = new TextDecoder().decode(bytes);
+  } else {
+    const rawDecoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    const printable = rawDecoded.replace(/[^\x20-\x7E\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+    text = printable.slice(0, 8000) || `Uploaded file: ${file.name}`;
+  }
+
+  return { text, base64Pdf: isPdf ? base64 : null };
+}
+
+function hydrateAppRecord(a: StoredApp, allJobs: Job[]): ApplicationRecord {
+  const job = allJobs.find((j) => j.id === a.jobId) || SHOWCASE_JOBS[0];
+  const allStoredResumes = readJson<StoredResume[]>(`${RESUMES_PREFIX}${a.ownerUid}`, []);
+  const recruiterResumes = a.recruiterUid ? readJson<StoredResume[]>(`${RESUMES_PREFIX}${a.recruiterUid}`, []) : [];
+  const res = [...allStoredResumes, ...recruiterResumes].find((r) => r.id === a.resumeId);
+
+  return {
+    application: a.application,
+    job,
+    company: job.company,
+    candidate: a.candidate,
+    resume: {
+      id: a.resumeId,
+      title: res?.title || 'Resume',
+      fileName: res?.fileName || 'resume.pdf',
+      mimeType: res?.mimeType,
+      fileSize: res?.fileSize,
+      extractedText: res?.extractedText,
+      parsedProfile: res?.parsedProfile,
+    },
+    analysis: a.analysis,
+    notes: a.notes,
+  };
+}
+
+export async function handleStaticFallbackRequest<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const url = new URL(path, 'https://spars.local');
+  const pathname = url.pathname;
+  const method = (options.method || 'GET').toUpperCase();
+  const activeMeta = getActiveUserMeta();
+  const uid = activeMeta?.uid || 'guest';
+  const userNumericId = numericIdFromUid(uid);
+
+  const parseJsonBody = () => {
+    if (typeof options.body === 'string' && options.body) {
+      return JSON.parse(options.body) as Record<string, unknown>;
+    }
+    return {} as Record<string, unknown>;
+  };
+
+  // --- Public & Candidate Jobs ---
+  if (pathname === '/api/jobs' && method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    const loc = (url.searchParams.get('location') || '').trim().toLowerCase();
+    const skill = (url.searchParams.get('skill') || '').trim().toLowerCase();
+    const workMode = url.searchParams.get('workMode') || '';
+    const employmentType = url.searchParams.get('employmentType') || '';
+    const minSalary = Number(url.searchParams.get('minSalary') || 0);
+    const maxExpParam = url.searchParams.get('maxExp');
+    const maxExp = maxExpParam !== null && maxExpParam !== '' ? Number(maxExpParam) : null;
+
+    const savedSet = new Set(getSavedJobIds(uid));
+    const appliedSet = new Set(
+      getAllApps()
+        .filter((a) => a.ownerUid === uid)
+        .map((a) => a.jobId)
+    );
+
+    const filtered = getAllJobs()
+      .filter((job) => job.status === 'open')
+      .filter((job) => {
+        if (q) {
+          const hay = [
+            job.title,
+            job.description,
+            job.department,
+            job.company?.name || '',
+            ...job.requiredSkills,
+            ...job.preferredSkills,
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (loc && !matchesIndiaLocationFilter(job.location, loc)) return false;
+        if (workMode && workMode !== 'All' && job.workMode !== workMode) return false;
+        if (employmentType && employmentType !== 'All' && job.employmentType !== employmentType) return false;
+        if (minSalary > 0 && (job.salaryMax || job.salaryMin || 0) < minSalary) return false;
+        if (maxExp !== null && job.minExperienceYears > maxExp) return false;
+        if (skill) {
+          const allSkills = [...job.requiredSkills, ...job.preferredSkills].map((s) => s.toLowerCase());
+          if (!allSkills.some((s) => s.includes(skill))) return false;
+        }
+        return true;
+      })
+      .map((job) => ({
+        ...job,
+        isSaved: savedSet.has(job.id),
+        hasApplied: appliedSet.has(job.id),
+      }));
+
+    return { jobs: filtered } as T;
+  }
+
+  const jobDetailMatch = pathname.match(/^\/api\/jobs\/(\d+)$/);
+  if (jobDetailMatch && method === 'GET') {
+    const jobId = Number(jobDetailMatch[1]);
+    const job = getAllJobs().find((j) => j.id === jobId);
+    if (!job) throw new Error('Job posting not found.');
+    const savedSet = new Set(getSavedJobIds(uid));
+    const myApp = getAllApps().find((a) => a.jobId === jobId && a.ownerUid === uid);
+    return {
+      job: {
+        ...job,
+        isSaved: savedSet.has(jobId),
+        hasApplied: Boolean(myApp),
+        myApplicationId: myApp?.application.id ?? null,
+      },
+    } as T;
+  }
+
+  const applyMatch = pathname.match(/^\/api\/jobs\/(\d+)\/apply$/);
+  if (applyMatch && method === 'POST') {
+    const jobId = Number(applyMatch[1]);
+    const job = getAllJobs().find((j) => j.id === jobId);
+    if (!job) throw new Error('Job posting not found.');
+    const body = parseJsonBody();
+    const myResumes = getUserResumes(uid);
+    const chosenResume =
+      myResumes.find((r) => r.id === Number(body.resumeId)) ||
+      myResumes.find((r) => r.isPrimary) ||
+      myResumes[0];
+    if (!chosenResume) throw new Error('Please upload a resume before applying.');
+
+    const candProfile = (await loadCandidateProfile(uid)) || {
+      id: userNumericId,
+      userId: userNumericId,
+      fullName: activeMeta?.fullName || 'Candidate',
+      email: activeMeta?.email || '',
+      headline: '',
+      location: '',
+      yearsExperience: chosenResume.parsedProfile?.totalExperienceYears || 0,
+      highestEducation: '',
+      skills: chosenResume.parsedProfile?.skills || [],
+      summary: '',
+      linkedinUrl: '',
+      portfolioUrl: '',
+    };
+
+    const appId = Date.now();
+    const analysis = computeLocalAnalysis(appId, job, chosenResume, candProfile);
+    const newApp: StoredApp = {
+      application: {
+        id: appId,
+        jobId,
+        candidateId: candProfile.id,
+        resumeId: chosenResume.id,
+        source: 'candidate_applied',
+        stage: 'screening',
+        coverLetter: String(body.coverLetter || ''),
+        interviewAt: null,
+        interviewType: null,
+        interviewLocation: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      jobId,
+      ownerUid: uid,
+      recruiterUid: '',
+      candidate: candProfile,
+      resumeId: chosenResume.id,
+      analysis,
+      notes: [],
+    };
+    const apps = getAllApps();
+    apps.unshift(newApp);
+    saveAllApps(apps);
+    pushNotification(
+      uid,
+      `Applied to ${job.title}`,
+      `Your resume was screened with an estimated ${analysis.matchScore}% match.`,
+      'application',
+      'candidate-applications'
+    );
+    return { application: newApp.application, analysis } as T;
+  }
+
+  // --- Company Profile ---
+  if (pathname === '/api/company') {
+    if (method === 'GET') {
+      const company = await loadCompanyProfile(uid);
+      return { company } as T;
+    }
+    if (method === 'PUT') {
+      const body = parseJsonBody();
+      const existing = (await loadCompanyProfile(uid)) || {
+        id: userNumericId,
+        ownerUserId: userNumericId,
+        name: 'SPARS Recruiting',
+        industry: '',
+        size: '50-200 employees',
+        website: '',
+        headquarters: 'Bengaluru, Karnataka',
+        description: '',
+        logoInitials: 'SP',
+      };
+      const name = String(body.name || existing.name).trim();
+      const initials =
+        name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('') || 'SP';
+      const updated = await saveCompanyProfile(uid, {
+        ...existing,
+        name,
+        industry: String(body.industry ?? existing.industry).trim(),
+        size: String(body.size ?? existing.size).trim(),
+        website: String(body.website ?? existing.website).trim(),
+        headquarters: String(body.headquarters ?? existing.headquarters).trim(),
+        description: String(body.description ?? existing.description).trim(),
+        logoInitials: initials,
+      });
+      return { company: updated } as T;
+    }
+  }
+
+  // --- Candidate Profile ---
+  if (pathname === '/api/candidate/profile') {
+    if (method === 'GET') {
+      const profile = await loadCandidateProfile(uid);
+      return { profile } as T;
+    }
+    if (method === 'PUT') {
+      const body = parseJsonBody();
+      const existing = (await loadCandidateProfile(uid)) || {
+        id: userNumericId,
+        userId: userNumericId,
+        fullName: activeMeta?.fullName || '',
+        email: activeMeta?.email || '',
+        headline: '',
+        location: '',
+        yearsExperience: 0,
+        highestEducation: '',
+        skills: [],
+        summary: '',
+        linkedinUrl: '',
+        portfolioUrl: '',
+      };
+      const updated = await saveCandidateProfile(uid, {
+        ...existing,
+        fullName: String(body.fullName || existing.fullName).trim(),
+        headline: String(body.headline ?? existing.headline).trim(),
+        location: String(body.location ?? existing.location).trim(),
+        yearsExperience: Math.max(0, Math.round(Number(body.yearsExperience) || 0)),
+        highestEducation: String(body.highestEducation ?? existing.highestEducation).trim(),
+        skills: Array.isArray(body.skills) ? body.skills.map((s) => String(s).trim()).filter(Boolean) : existing.skills,
+        summary: String(body.summary ?? existing.summary).trim(),
+        linkedinUrl: String(body.linkedinUrl ?? existing.linkedinUrl).trim(),
+        portfolioUrl: String(body.portfolioUrl ?? existing.portfolioUrl).trim(),
+      });
+      return { profile: updated } as T;
+    }
+  }
+
+  // --- Candidate Saved Jobs & Recommendations & Applications ---
+  if (pathname === '/api/candidate/saved-jobs' && method === 'GET') {
+    const savedSet = new Set(getSavedJobIds(uid));
+    return {
+      jobs: getAllJobs()
+        .filter((j) => savedSet.has(j.id))
+        .map((j) => ({ ...j, isSaved: true })),
+    } as T;
+  }
+
+  const toggleSaveMatch = pathname.match(/^\/api\/candidate\/saved-jobs\/(\d+)$/);
+  if (toggleSaveMatch && method === 'POST') {
+    const jobId = Number(toggleSaveMatch[1]);
+    const list = getSavedJobIds(uid);
+    const idx = list.indexOf(jobId);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      writeJson(`${SAVED_JOBS_PREFIX}${uid}`, list);
+      return { saved: false } as T;
+    }
+    list.push(jobId);
+    writeJson(`${SAVED_JOBS_PREFIX}${uid}`, list);
+    return { saved: true } as T;
+  }
+
+  if (pathname === '/api/candidate/recommendations' && method === 'GET') {
+    const profile = await loadCandidateProfile(uid);
+    const resumes = getUserResumes(uid);
+    const primary = resumes.find((r) => r.isPrimary) || resumes[0];
+    const skills = Array.from(
+      new Set([...(profile?.skills || []), ...(primary?.parsedProfile?.skills || [])])
+    ).map((s) => s.toLowerCase());
+    const exp = primary?.parsedProfile?.totalExperienceYears || profile?.yearsExperience || 0;
+    const appliedSet = new Set(getAllApps().filter((a) => a.ownerUid === uid).map((a) => a.jobId));
+
+    const recommendations = getAllJobs()
+      .filter((j) => j.status === 'open')
+      .map((job) => {
+        const matchedReq = job.requiredSkills.filter((s) =>
+          skills.some((cs) => cs.includes(s.toLowerCase()) || s.toLowerCase().includes(cs))
+        );
+        const matchedPref = job.preferredSkills.filter((s) =>
+          skills.some((cs) => cs.includes(s.toLowerCase()) || s.toLowerCase().includes(cs))
+        );
+        const reqRatio = job.requiredSkills.length > 0 ? matchedReq.length / job.requiredSkills.length : 0.5;
+        const prefRatio = job.preferredSkills.length > 0 ? matchedPref.length / job.preferredSkills.length : 0.5;
+        const expRatio = job.minExperienceYears > 0 ? Math.min(1, exp / job.minExperienceYears) : 1;
+        const estimatedFit =
+          skills.length === 0 ? null : Math.round(reqRatio * 55 + prefRatio * 20 + expRatio * 25);
+
+        return {
+          ...job,
+          hasApplied: appliedSet.has(job.id),
+          estimatedFit,
+          matchedSkills: [...matchedReq, ...matchedPref],
+          missingSkills: job.requiredSkills.filter((s) => !matchedReq.includes(s)),
+        };
+      })
+      .sort((a, b) => (b.estimatedFit ?? 0) - (a.estimatedFit ?? 0))
+      .slice(0, 6);
+
+    return { recommendations, hasResumeOrSkills: skills.length > 0 } as T;
+  }
+
+  if (pathname === '/api/candidate/applications' && method === 'GET') {
+    const allJobs = getAllJobs();
+    const apps = getAllApps()
+      .filter((a) => a.ownerUid === uid)
+      .map((a) => hydrateAppRecord(a, allJobs));
+    return { applications: apps } as T;
+  }
+
+  const candAnalyzeMatch = pathname.match(/^\/api\/candidate\/applications\/(\d+)\/analyze$/);
+  if (candAnalyzeMatch && method === 'POST') {
+    const appId = Number(candAnalyzeMatch[1]);
+    const apps = getAllApps();
+    const target = apps.find((a) => a.application.id === appId);
+    if (!target) throw new Error('Application not found.');
+    const job = getAllJobs().find((j) => j.id === target.jobId) || SHOWCASE_JOBS[0];
+    const res = getUserResumes(uid).find((r) => r.id === target.resumeId);
+    if (res) {
+      target.analysis = computeLocalAnalysis(appId, job, res, target.candidate);
+      saveAllApps(apps);
+    }
+    return { analysis: target.analysis } as T;
+  }
+
+  // --- Recruiter Jobs & Pipeline ---
+  if (pathname === '/api/recruiter/jobs' && method === 'GET') {
+    const custom = getCustomJobs().filter((j) => j.recruiterUserId === userNumericId);
+    const apps = getAllApps();
+    const enriched = custom.map((job) => {
+      const jobApps = apps.filter((a) => a.jobId === job.id);
+      const scores = jobApps.map((a) => a.analysis?.matchScore).filter((s): s is number => typeof s === 'number');
+      const avgMatchScore = scores.length > 0 ? Math.round(scores.reduce((s, x) => s + x, 0) / scores.length) : null;
+      const shortlistedCount = jobApps.filter((a) => ['shortlisted', 'interview', 'offer'].includes(a.application.stage)).length;
+      return { ...job, applicantCount: jobApps.length, shortlistedCount, avgMatchScore };
+    });
+    return { jobs: enriched } as T;
+  }
+
+  if (pathname === '/api/recruiter/jobs' && method === 'POST') {
+    const body = parseJsonBody();
+    const company = (await loadCompanyProfile(uid)) || INDUSGRID_COMPANY;
+    const newJob: Job = {
+      id: Date.now(),
+      jobCode: `MT-${Math.floor(1000 + Math.random() * 8999)}`,
+      companyId: company.id,
+      recruiterUserId: userNumericId,
+      title: String(body.title || '').trim(),
+      department: String(body.department || 'Engineering').trim(),
+      description: String(body.description || '').trim(),
+      requiredSkills: Array.isArray(body.requiredSkills) ? body.requiredSkills.map(String) : [],
+      preferredSkills: Array.isArray(body.preferredSkills) ? body.preferredSkills.map(String) : [],
+      minExperienceYears: Math.max(0, Number(body.minExperienceYears) || 0),
+      educationRequirement: String(body.educationRequirement || "Bachelor's Degree"),
+      salaryMin: body.salaryMin ? Number(body.salaryMin) : null,
+      salaryMax: body.salaryMax ? Number(body.salaryMax) : null,
+      salaryCurrency: 'INR',
+      location: String(body.location || 'Remote (India)'),
+      workMode: String(body.workMode || 'Hybrid'),
+      employmentType: String(body.employmentType || 'Full-time'),
+      status: 'open',
+      createdAt: new Date().toISOString(),
+      company,
+    };
+    const custom = getCustomJobs();
+    custom.unshift(newJob);
+    writeJson(JOBS_STORAGE_KEY, custom);
+    return { job: newJob } as T;
+  }
+
+  const recJobMatch = pathname.match(/^\/api\/recruiter\/jobs\/(\d+)$/);
+  if (recJobMatch && method === 'PUT') {
+    const jobId = Number(recJobMatch[1]);
+    const body = parseJsonBody();
+    const custom = getCustomJobs();
+    const idx = custom.findIndex((j) => j.id === jobId);
+    if (idx === -1) throw new Error('Job not found.');
+    custom[idx] = {
+      ...custom[idx],
+      title: body.title ? String(body.title).trim() : custom[idx].title,
+      description: body.description ? String(body.description).trim() : custom[idx].description,
+      requiredSkills: Array.isArray(body.requiredSkills) ? body.requiredSkills.map(String) : custom[idx].requiredSkills,
+      preferredSkills: Array.isArray(body.preferredSkills) ? body.preferredSkills.map(String) : custom[idx].preferredSkills,
+      minExperienceYears: body.minExperienceYears !== undefined ? Number(body.minExperienceYears) : custom[idx].minExperienceYears,
+      location: body.location ? String(body.location) : custom[idx].location,
+      salaryMin: body.salaryMin !== undefined ? (body.salaryMin ? Number(body.salaryMin) : null) : custom[idx].salaryMin,
+      salaryMax: body.salaryMax !== undefined ? (body.salaryMax ? Number(body.salaryMax) : null) : custom[idx].salaryMax,
+      status: body.status ? String(body.status) : custom[idx].status,
+    };
+    writeJson(JOBS_STORAGE_KEY, custom);
+    return { job: custom[idx], reanalyzedCount: 0 } as T;
+  }
+
+  if (recJobMatch && method === 'DELETE') {
+    const jobId = Number(recJobMatch[1]);
+    const custom = getCustomJobs().filter((j) => j.id !== jobId);
+    writeJson(JOBS_STORAGE_KEY, custom);
+    return { deleted: true } as T;
+  }
+
+  const recJobReanalyzeMatch = pathname.match(/^\/api\/recruiter\/jobs\/(\d+)\/reanalyze$/);
+  if (recJobReanalyzeMatch && method === 'POST') {
+    const jobId = Number(recJobReanalyzeMatch[1]);
+    const job = getAllJobs().find((j) => j.id === jobId);
+    const apps = getAllApps();
+    let count = 0;
+    if (job) {
+      const resumes = getUserResumes(uid);
+      for (const a of apps) {
+        if (a.jobId === jobId) {
+          const r = resumes.find((x) => x.id === a.resumeId) || getUserResumes(a.ownerUid).find((x) => x.id === a.resumeId);
+          if (r) {
+            a.analysis = computeLocalAnalysis(a.application.id, job, r, a.candidate);
+            count++;
+          }
+        }
+      }
+      saveAllApps(apps);
+    }
+    return { reanalyzedCount: count } as T;
+  }
+
+  if (pathname === '/api/recruiter/seed-demo' && method === 'POST') {
+    const company = (await loadCompanyProfile(uid)) || INDUSGRID_COMPANY;
+    const jobId = Date.now();
+    const createdJob: Job = {
+      id: jobId,
+      jobCode: `MT-${Math.floor(3000 + Math.random() * 6000)}`,
+      companyId: company.id,
+      recruiterUserId: userNumericId,
+      title: 'Senior Full-Stack Engineer (Sample Pipeline)',
+      department: 'Product Engineering',
+      description:
+        'Build scalable web applications and AI-assisted enterprise workflows using TypeScript, React, Node.js, and PostgreSQL across our Bengaluru engineering hub.',
+      requiredSkills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'REST APIs'],
+      preferredSkills: ['Docker', 'AWS', 'GraphQL', 'System Design'],
+      minExperienceYears: 5,
+      educationRequirement: 'B.Tech / B.E. in Computer Science',
+      salaryMin: 2000000,
+      salaryMax: 3000000,
+      salaryCurrency: 'INR',
+      location: 'Bengaluru, Karnataka',
+      workMode: 'Hybrid',
+      employmentType: 'Full-time',
+      status: 'open',
+      createdAt: new Date().toISOString(),
+      company,
+    };
+    const custom = getCustomJobs();
+    custom.unshift(createdJob);
+    writeJson(JOBS_STORAGE_KEY, custom);
+
+    const sampleCandidates = [
+      {
+        name: 'Vikramaditya Rao',
+        email: 'vikramaditya.rao.sample@example.in',
+        location: 'Bengaluru, Karnataka',
+        years: 7,
+        edu: 'M.Tech Computer Science, IIT Bombay',
+        skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker', 'AWS', 'GraphQL', 'REST APIs'],
+        stage: 'shortlisted',
+      },
+      {
+        name: 'Sneha Iyer',
+        email: 'sneha.iyer.sample@example.in',
+        location: 'Pune, Maharashtra',
+        years: 4,
+        edu: 'B.Tech Software Engineering, NIT Trichy',
+        skills: ['TypeScript', 'React', 'Node.js', 'REST APIs', 'Docker'],
+        stage: 'screening',
+      },
+      {
+        name: 'Priya Nair',
+        email: 'priya.nair.sample@example.in',
+        location: 'Kochi, Kerala',
+        years: 3,
+        edu: 'B.Tech Information Technology, CUSAT',
+        skills: ['Python', 'SQL', 'React', 'REST APIs'],
+        stage: 'new',
+      },
+    ];
+
+    const resumes = getUserResumes(uid);
+    const apps = getAllApps();
+    sampleCandidates.forEach((sc, idx) => {
+      const resId = jobId + idx + 1;
+      const appId = jobId + idx + 100;
+      const text = `${sc.name} - ${sc.location}\nEducation: ${sc.edu}\nExperience: ${sc.years} years\nSkills: ${sc.skills.join(', ')}`;
+      const storedRes: StoredResume = {
+        id: resId,
+        candidateId: resId,
+        jobId,
+        title: `${sc.name} Resume.pdf`,
+        fileName: `${sc.name.toLowerCase().replace(/\s+/g, '_')}_resume.pdf`,
+        mimeType: 'text/plain',
+        fileSize: text.length,
+        parsedProfile: extractLocalResumeProfile(text, sc.name, sc.email),
+        isPrimary: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        ownerUid: uid,
+        extractedText: text,
+        base64Pdf: null,
+      };
+      resumes.unshift(storedRes);
+      const cand: CandidateProfile = {
+        id: resId,
+        fullName: sc.name,
+        email: sc.email,
+        headline: `${sc.years}+ Years Software Engineer`,
+        location: sc.location,
+        yearsExperience: sc.years,
+        highestEducation: sc.edu,
+        skills: sc.skills,
+        summary: text,
+        linkedinUrl: '',
+        portfolioUrl: '',
+      };
+      const analysis = computeLocalAnalysis(appId, createdJob, storedRes, cand);
+      apps.unshift({
+        application: {
+          id: appId,
+          jobId,
+          candidateId: resId,
+          resumeId: resId,
+          source: 'recruiter_uploaded',
+          stage: sc.stage,
+          coverLetter: '',
+          interviewAt: null,
+          interviewType: null,
+          interviewLocation: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        jobId,
+        ownerUid: uid,
+        recruiterUid: uid,
+        candidate: cand,
+        resumeId: resId,
+        analysis,
+        notes: [],
+      });
+    });
+
+    saveUserResumes(uid, resumes);
+    saveAllApps(apps);
+    pushNotification(
+      uid,
+      'Sample Pipeline Loaded',
+      `Created "${createdJob.title}" (${createdJob.jobCode}) with 3 screened candidates.`,
+      'analysis',
+      'recruiter-screening'
+    );
+    return { job: createdJob } as T;
+  }
+
+  if (pathname === '/api/recruiter/applications' && method === 'GET') {
+    const jobIdParam = url.searchParams.get('jobId') || 'all';
+    const stageParam = url.searchParams.get('stage') || 'all';
+    const minScore = Number(url.searchParams.get('minScore') || 0);
+    const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+    const sort = url.searchParams.get('sort') || 'score_desc';
+
+    const allJobs = getAllJobs();
+    const myJobIds = new Set(getCustomJobs().filter((j) => j.recruiterUserId === userNumericId).map((j) => j.id));
+
+    let list = getAllApps()
+      .filter((a) => myJobIds.has(a.jobId) || a.recruiterUid === uid)
+      .map((a) => hydrateAppRecord(a, allJobs));
+
+    if (jobIdParam !== 'all') list = list.filter((a) => String(a.application.jobId) === jobIdParam);
+    if (stageParam !== 'all') list = list.filter((a) => a.application.stage === stageParam);
+    if (minScore > 0) list = list.filter((a) => (a.analysis?.matchScore ?? 0) >= minScore);
+    if (search) {
+      list = list.filter((a) =>
+        `${a.candidate?.fullName || ''} ${a.candidate?.email || ''} ${a.job.title}`.toLowerCase().includes(search)
+      );
+    }
+    if (sort === 'score_asc') {
+      list.sort((a, b) => (a.analysis?.matchScore ?? 0) - (b.analysis?.matchScore ?? 0));
+    } else if (sort === 'newest') {
+      list.sort((a, b) => b.application.createdAt.localeCompare(a.application.createdAt));
+    } else {
+      list.sort((a, b) => (b.analysis?.matchScore ?? 0) - (a.analysis?.matchScore ?? 0));
+    }
+    return { applications: list } as T;
+  }
+
+  const recAppPatch = pathname.match(/^\/api\/recruiter\/applications\/(\d+)$/);
+  if (recAppPatch && method === 'PATCH') {
+    const appId = Number(recAppPatch[1]);
+    const body = parseJsonBody();
+    const apps = getAllApps();
+    const target = apps.find((a) => a.application.id === appId);
+    if (!target) throw new Error('Application not found.');
+    if (body.stage) target.application.stage = String(body.stage);
+    if (body.interviewAt !== undefined) target.application.interviewAt = body.interviewAt ? String(body.interviewAt) : null;
+    if (body.interviewType !== undefined) target.application.interviewType = body.interviewType ? String(body.interviewType) : null;
+    if (body.interviewLocation !== undefined) target.application.interviewLocation = body.interviewLocation ? String(body.interviewLocation) : null;
+    target.application.updatedAt = new Date().toISOString();
+    saveAllApps(apps);
+    return { application: target.application } as T;
+  }
+
+  const recAppReanalyze = pathname.match(/^\/api\/recruiter\/applications\/(\d+)\/reanalyze$/);
+  if (recAppReanalyze && method === 'POST') {
+    const appId = Number(recAppReanalyze[1]);
+    const apps = getAllApps();
+    const target = apps.find((a) => a.application.id === appId);
+    if (!target) throw new Error('Application not found.');
+    const job = getAllJobs().find((j) => j.id === target.jobId) || SHOWCASE_JOBS[0];
+    const res = getUserResumes(uid).find((r) => r.id === target.resumeId) || getUserResumes(target.ownerUid).find((r) => r.id === target.resumeId);
+    if (res) {
+      target.analysis = computeLocalAnalysis(appId, job, res, target.candidate);
+      saveAllApps(apps);
+    }
+    return { analysis: target.analysis } as T;
+  }
+
+  const recAppNote = pathname.match(/^\/api\/recruiter\/applications\/(\d+)\/notes$/);
+  if (recAppNote && method === 'POST') {
+    const appId = Number(recAppNote[1]);
+    const body = parseJsonBody();
+    const apps = getAllApps();
+    const target = apps.find((a) => a.application.id === appId);
+    if (!target) throw new Error('Application not found.');
+    target.notes.unshift({
+      id: Date.now(),
+      note: String(body.note || '').trim(),
+      createdAt: new Date().toISOString(),
+      authorName: activeMeta?.fullName || 'Recruiter',
+    });
+    saveAllApps(apps);
+    return { notes: target.notes } as T;
+  }
+
+  if (pathname === '/api/recruiter/analytics' && method === 'GET') {
+    const myJobs = getCustomJobs().filter((j) => j.recruiterUserId === userNumericId);
+    const myJobIds = new Set(myJobs.map((j) => j.id));
+    const apps = getAllApps().filter((a) => myJobIds.has(a.jobId) || a.recruiterUid === uid);
+    const scores = apps.map((a) => a.analysis?.matchScore).filter((s): s is number => typeof s === 'number');
+    const avgMatchScore = scores.length > 0 ? Math.round(scores.reduce((s, x) => s + x, 0) / scores.length) : 0;
+    const shortlisted = apps.filter((a) => ['shortlisted', 'interview', 'offer'].includes(a.application.stage)).length;
+    const interviewsScheduled = apps.filter((a) => Boolean(a.application.interviewAt)).length;
+
+    const stageNames = ['new', 'screening', 'shortlisted', 'interview', 'offer', 'rejected'];
+    const stageCounts = stageNames.map((stage) => ({
+      stage,
+      count: apps.filter((a) => a.application.stage === stage).length,
+    }));
+
+    const scoreBuckets = [
+      { label: '80-100%', count: scores.filter((s) => s >= 80).length },
+      { label: '60-79%', count: scores.filter((s) => s >= 60 && s < 80).length },
+      { label: '40-59%', count: scores.filter((s) => s >= 40 && s < 60).length },
+      { label: '0-39%', count: scores.filter((s) => s < 40).length },
+    ];
+
+    const skillCounts = new Map<string, number>();
+    apps.forEach((a) => {
+      (a.analysis?.matchedSkills || []).forEach((sk) => {
+        skillCounts.set(sk, (skillCounts.get(sk) || 0) + 1);
+      });
+    });
+    const topSkills = Array.from(skillCounts.entries())
+      .map(([skill, count]) => ({ skill, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
+    const perJobStats = myJobs.map((j) => {
+      const jApps = apps.filter((a) => a.jobId === j.id);
+      const jScores = jApps.map((a) => a.analysis?.matchScore).filter((s): s is number => typeof s === 'number');
+      return {
+        jobId: j.id,
+        jobCode: j.jobCode,
+        title: j.title,
+        status: j.status,
+        applicants: jApps.length,
+        avgScore: jScores.length > 0 ? Math.round(jScores.reduce((s, x) => s + x, 0) / jScores.length) : 0,
+        shortlisted: jApps.filter((a) => ['shortlisted', 'interview', 'offer'].includes(a.application.stage)).length,
+      };
+    });
+
+    const analytics: AnalyticsData = {
+      summary: {
+        totalJobs: myJobs.length,
+        openJobs: myJobs.filter((j) => j.status === 'open').length,
+        totalApplicants: apps.length,
+        avgMatchScore,
+        shortlistedRate: apps.length > 0 ? Math.round((shortlisted / apps.length) * 100) : 0,
+        interviewsScheduled,
+      },
+      stageCounts,
+      scoreBuckets,
+      topSkills,
+      perJobStats,
+    };
+    return analytics as T;
+  }
+
+  const appDetailMatch = pathname.match(/^\/api\/applications\/(\d+)$/);
+  if (appDetailMatch && method === 'GET') {
+    const appId = Number(appDetailMatch[1]);
+    const target = getAllApps().find((a) => a.application.id === appId);
+    if (!target) throw new Error('Application not found.');
+    return hydrateAppRecord(target, getAllJobs()) as T;
+  }
+
+  // --- Resumes ---
+  if (pathname === '/api/resumes' && method === 'GET') {
+    const resumes = getUserResumes(uid);
+    return { resumes } as T;
+  }
+
+  if (pathname === '/api/resumes/upload' && method === 'POST') {
+    const fd = options.body instanceof FormData ? options.body : null;
+    const files = fd ? (fd.getAll('files').filter((f): f is File => f instanceof File)) : [];
+    const jobIdVal = fd?.get('jobId') ? Number(fd.get('jobId')) : null;
+    const existing = getUserResumes(uid);
+    const uploaded: ResumeItem[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const { text, base64Pdf } = await readFileAsBase64AndText(file);
+      const id = Date.now() + i;
+      const parsed = extractLocalResumeProfile(text, activeMeta?.fullName || file.name.replace(/\.[^/.]+$/, ''), activeMeta?.email || '');
+      const item: StoredResume = {
+        id,
+        candidateId: userNumericId,
+        jobId: jobIdVal,
+        title: file.name.replace(/\.[^/.]+$/, ''),
+        fileName: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        fileSize: file.size,
+        parsedProfile: parsed,
+        isPrimary: existing.length === 0 && i === 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        ownerUid: uid,
+        extractedText: text,
+        base64Pdf,
+      };
+      existing.unshift(item);
+      uploaded.push(item);
+
+      if (jobIdVal && activeMeta?.role === 'recruiter') {
+        const job = getAllJobs().find((j) => j.id === jobIdVal);
+        if (job) {
+          const appId = Date.now() + i + 500;
+          const cand: CandidateProfile = {
+            id: id,
+            fullName: parsed.candidateName,
+            email: parsed.email,
+            headline: 'Candidate Resume',
+            location: parsed.location,
+            yearsExperience: parsed.totalExperienceYears,
+            highestEducation: '',
+            skills: parsed.skills,
+            summary: parsed.summary,
+            linkedinUrl: '',
+            portfolioUrl: '',
+          };
+          const analysis = computeLocalAnalysis(appId, job, item, cand);
+          const apps = getAllApps();
+          apps.unshift({
+            application: {
+              id: appId,
+              jobId: jobIdVal,
+              candidateId: id,
+              resumeId: id,
+              source: 'recruiter_uploaded',
+              stage: 'screening',
+              coverLetter: '',
+              interviewAt: null,
+              interviewType: null,
+              interviewLocation: null,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+            jobId: jobIdVal,
+            ownerUid: uid,
+            recruiterUid: uid,
+            candidate: cand,
+            resumeId: id,
+            analysis,
+            notes: [],
+          });
+          saveAllApps(apps);
+        }
+      }
+    }
+
+    saveUserResumes(uid, existing);
+    return { uploaded } as T;
+  }
+
+  const resumePreviewMatch = pathname.match(/^\/api\/resumes\/(\d+)\/preview$/);
+  if (resumePreviewMatch && method === 'GET') {
+    const resumeId = Number(resumePreviewMatch[1]);
+    const res = getUserResumes(uid).find((r) => r.id === resumeId);
+    if (!res) throw new Error('Resume not found.');
+    return {
+      id: res.id,
+      title: res.title,
+      fileName: res.fileName,
+      mimeType: res.mimeType,
+      fileSize: res.fileSize,
+      extractedText: res.extractedText,
+      parsedProfile: res.parsedProfile,
+      base64Pdf: res.base64Pdf,
+    } as T;
+  }
+
+  const resumeUpdateMatch = pathname.match(/^\/api\/resumes\/(\d+)$/);
+  if (resumeUpdateMatch && method === 'PUT') {
+    const resumeId = Number(resumeUpdateMatch[1]);
+    const resumes = getUserResumes(uid);
+    const target = resumes.find((r) => r.id === resumeId);
+    if (!target) throw new Error('Resume not found.');
+    if (options.body instanceof FormData) {
+      const file = options.body.get('file');
+      if (file instanceof File) {
+        const { text, base64Pdf } = await readFileAsBase64AndText(file);
+        target.fileName = file.name;
+        target.fileSize = file.size;
+        target.mimeType = file.type || target.mimeType;
+        target.extractedText = text;
+        target.base64Pdf = base64Pdf;
+        target.parsedProfile = extractLocalResumeProfile(text, activeMeta?.fullName || target.title, activeMeta?.email || '');
+        target.updatedAt = new Date().toISOString();
+      }
+    } else {
+      const body = parseJsonBody();
+      if (body.isPrimary) {
+        resumes.forEach((r) => {
+          r.isPrimary = r.id === resumeId;
+        });
+      }
+    }
+    saveUserResumes(uid, resumes);
+    return { resume: target, reanalyzedCount: 0 } as T;
+  }
+
+  if (resumeUpdateMatch && method === 'DELETE') {
+    const resumeId = Number(resumeUpdateMatch[1]);
+    saveUserResumes(
+      uid,
+      getUserResumes(uid).filter((r) => r.id !== resumeId)
+    );
+    return { deleted: true } as T;
+  }
+
+  // --- Notifications ---
+  if (pathname === '/api/notifications' && method === 'GET') {
+    return { notifications: getNotifications(uid) } as T;
+  }
+
+  if (pathname === '/api/notifications/read-all' && method === 'POST') {
+    const list = getNotifications(uid).map((n) => ({ ...n, isRead: true }));
+    writeJson(`${NOTIFS_PREFIX}${uid}`, list);
+    return { ok: true } as T;
+  }
+
+  const notifReadMatch = pathname.match(/^\/api\/notifications\/(\d+)\/read$/);
+  if (notifReadMatch && method === 'PATCH') {
+    const id = Number(notifReadMatch[1]);
+    const list = getNotifications(uid).map((n) => (n.id === id ? { ...n, isRead: true } : n));
+    writeJson(`${NOTIFS_PREFIX}${uid}`, list);
+    return { ok: true } as T;
+  }
+
+  throw new Error(`Endpoint ${pathname} is unavailable offline.`);
+}
+
+export function getLocalResumeDownloadBlob(resumeId: number): Blob | null {
+  const uid = getActiveUserMeta()?.uid || 'guest';
+  const res = getUserResumes(uid).find((r) => r.id === resumeId);
+  if (!res) return null;
+  if (res.base64Pdf) {
+    const byteChars = atob(res.base64Pdf);
+    const byteNumbers = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNumbers[i] = byteChars.charCodeAt(i);
+    }
+    return new Blob([new Uint8Array(byteNumbers)], { type: 'application/pdf' });
+  }
+  return new Blob([res.extractedText || res.fileName], { type: 'text/plain;charset=utf-8' });
+}
